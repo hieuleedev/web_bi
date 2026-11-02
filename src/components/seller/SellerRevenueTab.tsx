@@ -2,13 +2,22 @@ import React, { useState, useMemo } from 'react';
 import { 
   TrendingUp, 
   Calendar, 
-  ShoppingBag, 
   Layers, 
   CreditCard, 
   Clock,
   CheckCircle2,
-  AlertCircle,
-  Check
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  Filter,
+  CalendarDays,
+  ArrowRight,
+  RotateCcw,
+  BarChart3,
+  Search,
+  Download,
+  Sparkles,
+  ShoppingBag
 } from 'lucide-react';
 import { Order } from '../../types';
 import { formatVND, formatDateVN } from '../../utils/helpers';
@@ -18,104 +27,441 @@ interface SellerRevenueTabProps {
   orders: Order[];
 }
 
+type TimeFilterType = 'today' | 'yesterday' | 'week' | 'month' | 'specific_month' | 'custom' | 'all';
+
+const toDateInputValue = (d: Date): string => {
+  const year = d.getFullYear();
+  const month = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+};
+
 export const SellerRevenueTab: React.FC<SellerRevenueTabProps> = ({ orders }) => {
   const { updateOrderPaymentStatus } = useOrders();
-  const [timeFilter, setTimeFilter] = useState<'all' | 'today' | 'week' | 'month'>('week');
+  
+  const now = useMemo(() => new Date(), []);
+  
+  // Filter States
+  const [timeFilter, setTimeFilter] = useState<TimeFilterType>('month');
+  const [selectedMonth, setSelectedMonth] = useState<number>(() => now.getMonth() + 1);
+  const [selectedYear, setSelectedYear] = useState<number>(() => now.getFullYear());
+  
+  const [customStartDate, setCustomStartDate] = useState<string>(() => {
+    const d = new Date();
+    d.setDate(1);
+    return toDateInputValue(d);
+  });
+  const [customEndDate, setCustomEndDate] = useState<string>(() => {
+    return toDateInputValue(new Date());
+  });
+
   const [paymentFilter, setPaymentFilter] = useState<'all' | 'paid' | 'unpaid'>('all');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [showMonthTable, setShowMonthTable] = useState(false);
   const [updatingOrderId, setUpdatingOrderId] = useState<string | null>(null);
 
-  const now = new Date();
-  const todayStr = now.toISOString().split('T')[0];
-
-  const startOfWeek = new Date(now);
-  const dayOfWeek = startOfWeek.getDay() || 7;
-  startOfWeek.setDate(startOfWeek.getDate() - dayOfWeek + 1);
-  startOfWeek.setHours(0, 0, 0, 0);
-
-  const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
-  startOfMonth.setHours(0, 0, 0, 0);
-
+  // Valid orders (not cancelled)
   const validOrders = useMemo(() => {
     return orders.filter(o => o.status !== 'cancelled');
   }, [orders]);
 
+  // Available years from orders
+  const availableYears = useMemo(() => {
+    const yearsSet = new Set<number>();
+    yearsSet.add(now.getFullYear());
+    yearsSet.add(now.getFullYear() - 1);
+    validOrders.forEach(o => {
+      const d = new Date(o.createdAt || o.updatedAt || Date.now());
+      if (!isNaN(d.getFullYear())) {
+        yearsSet.add(d.getFullYear());
+      }
+    });
+    return Array.from(yearsSet).sort((a, b) => b - a);
+  }, [validOrders, now]);
+
+  // Date boundary calculations
+  const startOfWeek = useMemo(() => {
+    const d = new Date(now);
+    const dayOfWeek = d.getDay() || 7; // Monday is 1, Sunday is 7
+    d.setDate(d.getDate() - dayOfWeek + 1);
+    d.setHours(0, 0, 0, 0);
+    return d;
+  }, [now]);
+
+  const endOfWeek = useMemo(() => {
+    const d = new Date(startOfWeek);
+    d.setDate(d.getDate() + 6);
+    d.setHours(23, 59, 59, 999);
+    return d;
+  }, [startOfWeek]);
+
+  const yesterdayDate = useMemo(() => {
+    const d = new Date(now);
+    d.setDate(d.getDate() - 1);
+    return d;
+  }, [now]);
+
+  // Helper to parse order date
+  const getOrderDate = (o: Order): Date => {
+    return new Date(o.createdAt || o.updatedAt || Date.now());
+  };
+
+  // Filter orders according to selected time range
   const timeFilteredOrders = useMemo(() => {
     return validOrders.filter(o => {
-      const orderDate = new Date(o.createdAt || o.updatedAt || Date.now());
-      if (timeFilter === 'today') return (o.createdAt || '').startsWith(todayStr);
-      if (timeFilter === 'week') return orderDate >= startOfWeek;
-      if (timeFilter === 'month') return orderDate >= startOfMonth;
-      return true;
-    });
-  }, [validOrders, timeFilter, todayStr, startOfWeek, startOfMonth]);
+      const d = getOrderDate(o);
 
+      if (timeFilter === 'today') {
+        return (
+          d.getFullYear() === now.getFullYear() &&
+          d.getMonth() === now.getMonth() &&
+          d.getDate() === now.getDate()
+        );
+      }
+
+      if (timeFilter === 'yesterday') {
+        return (
+          d.getFullYear() === yesterdayDate.getFullYear() &&
+          d.getMonth() === yesterdayDate.getMonth() &&
+          d.getDate() === yesterdayDate.getDate()
+        );
+      }
+
+      if (timeFilter === 'week') {
+        return d >= startOfWeek && d <= endOfWeek;
+      }
+
+      if (timeFilter === 'month') {
+        return (
+          d.getFullYear() === now.getFullYear() &&
+          d.getMonth() === now.getMonth()
+        );
+      }
+
+      if (timeFilter === 'specific_month') {
+        return (
+          d.getFullYear() === selectedYear &&
+          (d.getMonth() + 1) === selectedMonth
+        );
+      }
+
+      if (timeFilter === 'custom') {
+        if (!customStartDate || !customEndDate) return true;
+        const start = new Date(`${customStartDate}T00:00:00`);
+        const end = new Date(`${customEndDate}T23:59:59.999`);
+        return d >= start && d <= end;
+      }
+
+      return true; // 'all'
+    });
+  }, [
+    validOrders, 
+    timeFilter, 
+    now, 
+    yesterdayDate, 
+    startOfWeek, 
+    endOfWeek, 
+    selectedYear, 
+    selectedMonth, 
+    customStartDate, 
+    customEndDate
+  ]);
+
+  // Filter by payment status and text search
   const displayedOrders = useMemo(() => {
     return timeFilteredOrders.filter(o => {
-      if (paymentFilter === 'paid') return o.paymentStatus === 'paid';
-      if (paymentFilter === 'unpaid') return o.paymentStatus !== 'paid';
+      // Payment filter
+      if (paymentFilter === 'paid' && o.paymentStatus !== 'paid') return false;
+      if (paymentFilter === 'unpaid' && o.paymentStatus === 'paid') return false;
+
+      // Text search
+      if (searchQuery.trim()) {
+        const query = searchQuery.trim().toLowerCase();
+        const codeMatch = (o.code || '').toLowerCase().includes(query);
+        const nameMatch = (o.customerName || '').toLowerCase().includes(query);
+        const phoneMatch = (o.customerPhone || '').toLowerCase().includes(query);
+        const productMatch = o.items.some(i => (i.productTitle || '').toLowerCase().includes(query));
+        if (!codeMatch && !nameMatch && !phoneMatch && !productMatch) {
+          return false;
+        }
+      }
+
       return true;
     });
-  }, [timeFilteredOrders, paymentFilter]);
+  }, [timeFilteredOrders, paymentFilter, searchQuery]);
 
-  const stats = useMemo(() => {
-    const calc = (list: Order[]) => {
-      let revenue = 0;
-      let paidRevenue = 0;
-      let unpaidRevenue = 0;
-      let rentRevenue = 0;
-      let buyRevenue = 0;
-      let depositTotal = 0;
-      let paidCount = 0;
-      let unpaidCount = 0;
+  // Aggregate stats calculator
+  const calcStats = (list: Order[]) => {
+    let revenue = 0;
+    let paidRevenue = 0;
+    let unpaidRevenue = 0;
+    let rentRevenue = 0;
+    let buyRevenue = 0;
+    let depositTotal = 0;
+    let paidCount = 0;
+    let unpaidCount = 0;
 
-      list.forEach(o => {
-        const isPaid = o.paymentStatus === 'paid';
-        // DOANH THU THỰC: Tiền thuê + Tiền mua (TRỪ TIỀN CỌC vì cọc phải hoàn lại cho khách khi trả đồ)
-        const orderRevenue = Math.max(0, (o.totalAmount || 0) - (o.depositTotal || 0));
-        revenue += orderRevenue;
-        if (isPaid) {
-          paidRevenue += orderRevenue;
-          paidCount++;
+    list.forEach(o => {
+      const isPaid = o.paymentStatus === 'paid';
+      // DOANH THU THỰC: Tổng tiền - Tiền cọc (cọc phải hoàn lại khi trả đồ)
+      const orderRevenue = Math.max(0, (o.totalAmount || 0) - (o.depositTotal || 0));
+      revenue += orderRevenue;
+      if (isPaid) {
+        paidRevenue += orderRevenue;
+        paidCount++;
+      } else {
+        unpaidRevenue += orderRevenue;
+        unpaidCount++;
+      }
+      depositTotal += (o.depositTotal || 0);
+      o.items.forEach(i => {
+        if (i.mode === 'rent') {
+          rentRevenue += ((i.price || 0) * (i.quantity || 1));
         } else {
-          unpaidRevenue += orderRevenue;
-          unpaidCount++;
+          buyRevenue += ((i.price || 0) * (i.quantity || 1));
         }
-        depositTotal += (o.depositTotal || 0);
-        o.items.forEach(i => {
-          if (i.mode === 'rent') {
-            rentRevenue += ((i.price || 0) * (i.quantity || 1));
-          } else {
-            buyRevenue += ((i.price || 0) * (i.quantity || 1));
-          }
-        });
       });
+    });
 
-      return { 
-        revenue, 
-        paidRevenue, 
-        unpaidRevenue, 
-        rentRevenue, 
-        buyRevenue, 
-        depositTotal, 
-        count: list.length,
-        paidCount,
-        unpaidCount
-      };
+    return { 
+      revenue, 
+      paidRevenue, 
+      unpaidRevenue, 
+      rentRevenue, 
+      buyRevenue, 
+      depositTotal, 
+      count: list.length,
+      paidCount,
+      unpaidCount
     };
+  };
 
-    const todayOrders = validOrders.filter(o => (o.createdAt || '').startsWith(todayStr));
-    const weekOrders = validOrders.filter(o => new Date(o.createdAt || o.updatedAt || Date.now()) >= startOfWeek);
-    const monthOrders = validOrders.filter(o => new Date(o.createdAt || o.updatedAt || Date.now()) >= startOfMonth);
+  // Precomputed stats for display cards
+  const stats = useMemo(() => {
+    const todayOrders = validOrders.filter(o => {
+      const d = getOrderDate(o);
+      return d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() && d.getDate() === now.getDate();
+    });
+
+    const weekOrders = validOrders.filter(o => {
+      const d = getOrderDate(o);
+      return d >= startOfWeek && d <= endOfWeek;
+    });
+
+    const currentMonthOrders = validOrders.filter(o => {
+      const d = getOrderDate(o);
+      return d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth();
+    });
 
     return {
-      today: calc(todayOrders),
-      week: calc(weekOrders),
-      month: calc(monthOrders),
-      total: calc(validOrders),
-      current: calc(timeFilteredOrders)
+      today: calcStats(todayOrders),
+      week: calcStats(weekOrders),
+      currentMonth: calcStats(currentMonthOrders),
+      total: calcStats(validOrders),
+      current: calcStats(timeFilteredOrders)
     };
-  }, [validOrders, timeFilteredOrders, todayStr, startOfWeek, startOfMonth]);
+  }, [validOrders, timeFilteredOrders, now, startOfWeek, endOfWeek]);
 
+  // 12-Month breakdown data for selected year
+  const yearMonthsData = useMemo(() => {
+    return Array.from({ length: 12 }, (_, i) => {
+      const monthNum = i + 1;
+      const mOrders = validOrders.filter(o => {
+        const d = getOrderDate(o);
+        return d.getFullYear() === selectedYear && (d.getMonth() + 1) === monthNum;
+      });
+      return {
+        month: monthNum,
+        label: `Tháng ${monthNum}`,
+        stats: calcStats(mOrders)
+      };
+    });
+  }, [validOrders, selectedYear]);
+
+  // Chart data calculation depending on active time filter
+  const chartData = useMemo(() => {
+    if (timeFilter === 'week') {
+      const days = [];
+      for (let i = 0; i < 7; i++) {
+        const d = new Date(startOfWeek);
+        d.setDate(d.getDate() + i);
+        const dayOrders = validOrders.filter(o => {
+          const od = getOrderDate(o);
+          return od.getFullYear() === d.getFullYear() && od.getMonth() === d.getMonth() && od.getDate() === d.getDate();
+        });
+        const st = calcStats(dayOrders);
+        days.push({
+          label: i === 6 ? 'Chủ Nhật' : `T${i + 2}`,
+          subLabel: `${d.getDate()}/${d.getMonth() + 1}`,
+          amount: st.paidRevenue,
+          totalAmount: st.revenue,
+          count: st.count,
+          paidCount: st.paidCount,
+          isToday: d.getDate() === now.getDate() && d.getMonth() === now.getMonth() && d.getFullYear() === now.getFullYear()
+        });
+      }
+      return { type: 'days', title: 'Biến Động Doanh Thu 7 Ngày Trong Tuần', items: days };
+    }
+
+    if (timeFilter === 'month' || timeFilter === 'specific_month') {
+      const targetYear = timeFilter === 'month' ? now.getFullYear() : selectedYear;
+      const targetMonth = timeFilter === 'month' ? now.getMonth() + 1 : selectedMonth;
+      const daysInMonth = new Date(targetYear, targetMonth, 0).getDate();
+      
+      const days = [];
+      for (let day = 1; day <= daysInMonth; day++) {
+        const dayOrders = validOrders.filter(o => {
+          const od = getOrderDate(o);
+          return od.getFullYear() === targetYear && (od.getMonth() + 1) === targetMonth && od.getDate() === day;
+        });
+        const st = calcStats(dayOrders);
+        days.push({
+          label: `${day}`,
+          subLabel: `${day}/${targetMonth}`,
+          amount: st.paidRevenue,
+          totalAmount: st.revenue,
+          count: st.count,
+          paidCount: st.paidCount,
+          isToday: day === now.getDate() && targetMonth === (now.getMonth() + 1) && targetYear === now.getFullYear()
+        });
+      }
+      return { 
+        type: 'days_in_month', 
+        title: `Biểu Đồ Doanh Thu Từng Ngày Tháng ${targetMonth}/${targetYear}`, 
+        items: days 
+      };
+    }
+
+    if (timeFilter === 'custom') {
+      if (!customStartDate || !customEndDate) return { type: 'empty', title: '', items: [] };
+      const start = new Date(`${customStartDate}T00:00:00`);
+      const end = new Date(`${customEndDate}T23:59:59.999`);
+      const diffDays = Math.max(1, Math.round((end.getTime() - start.getTime()) / (1000 * 60 * 60 * 24)));
+
+      if (diffDays <= 31) {
+        const days = [];
+        for (let i = 0; i < diffDays; i++) {
+          const d = new Date(start);
+          d.setDate(d.getDate() + i);
+          const dayOrders = validOrders.filter(o => {
+            const od = getOrderDate(o);
+            return od.getFullYear() === d.getFullYear() && od.getMonth() === d.getMonth() && od.getDate() === d.getDate();
+          });
+          const st = calcStats(dayOrders);
+          days.push({
+            label: `${d.getDate()}/${d.getMonth() + 1}`,
+            subLabel: `${d.getDate()}/${d.getMonth() + 1}`,
+            amount: st.paidRevenue,
+            totalAmount: st.revenue,
+            count: st.count,
+            paidCount: st.paidCount,
+            isToday: d.getDate() === now.getDate() && d.getMonth() === now.getMonth() && d.getFullYear() === now.getFullYear()
+          });
+        }
+        return { 
+          type: 'custom_days', 
+          title: `Biến Động Doanh Thu Từng Ngày (${formatDateVN(customStartDate)} - ${formatDateVN(customEndDate)})`, 
+          items: days 
+        };
+      }
+    }
+
+    // Default or 'all': Monthly chart of selected year
+    const months = yearMonthsData.map(m => ({
+      label: `T${m.month}`,
+      subLabel: m.label,
+      amount: m.stats.paidRevenue,
+      totalAmount: m.stats.revenue,
+      count: m.stats.count,
+      paidCount: m.stats.paidCount,
+      isToday: m.month === (now.getMonth() + 1) && selectedYear === now.getFullYear()
+    }));
+    return { 
+      type: 'months', 
+      title: `Doanh Thu 12 Tháng Năm ${selectedYear}`, 
+      items: months 
+    };
+  }, [
+    timeFilter, 
+    startOfWeek, 
+    validOrders, 
+    now, 
+    selectedYear, 
+    selectedMonth, 
+    customStartDate, 
+    customEndDate, 
+    yearMonthsData
+  ]);
+
+  const maxChartAmount = useMemo(() => {
+    return Math.max(...(chartData.items || []).map(i => i.amount), 1);
+  }, [chartData]);
+
+  // Current period text representation
+  const periodTitle = useMemo(() => {
+    if (timeFilter === 'today') return `Hôm Nay (${now.getDate()}/${now.getMonth() + 1}/${now.getFullYear()})`;
+    if (timeFilter === 'yesterday') return `Hôm Qua (${yesterdayDate.getDate()}/${yesterdayDate.getMonth() + 1}/${yesterdayDate.getFullYear()})`;
+    if (timeFilter === 'week') return `Tuần Này (${startOfWeek.getDate()}/${startOfWeek.getMonth() + 1} - ${endOfWeek.getDate()}/${endOfWeek.getMonth() + 1})`;
+    if (timeFilter === 'month') return `Tháng Này (Tháng ${now.getMonth() + 1}/${now.getFullYear()})`;
+    if (timeFilter === 'specific_month') return `Tháng ${selectedMonth}/${selectedYear}`;
+    if (timeFilter === 'custom') return `Từ ${formatDateVN(customStartDate)} Đến ${formatDateVN(customEndDate)}`;
+    return 'Toàn Bộ Thời Gian';
+  }, [timeFilter, now, yesterdayDate, startOfWeek, endOfWeek, selectedMonth, selectedYear, customStartDate, customEndDate]);
+
+  // Navigation handlers for month picker
+  const handlePrevMonth = () => {
+    if (selectedMonth === 1) {
+      setSelectedMonth(12);
+      setSelectedYear(prev => prev - 1);
+    } else {
+      setSelectedMonth(prev => prev - 1);
+    }
+    setTimeFilter('specific_month');
+  };
+
+  const handleNextMonth = () => {
+    if (selectedMonth === 12) {
+      setSelectedMonth(1);
+      setSelectedYear(prev => prev + 1);
+    } else {
+      setSelectedMonth(prev => prev + 1);
+    }
+    setTimeFilter('specific_month');
+  };
+
+  const handleSelectCurrentMonth = () => {
+    setSelectedMonth(now.getMonth() + 1);
+    setSelectedYear(now.getFullYear());
+    setTimeFilter('month');
+  };
+
+  // Quick custom presets
+  const handleSetQuickRange = (type: 'last7' | 'last30' | 'thisMonth' | 'lastMonth') => {
+    const today = new Date();
+    if (type === 'last7') {
+      const d = new Date();
+      d.setDate(d.getDate() - 6);
+      setCustomStartDate(toDateInputValue(d));
+      setCustomEndDate(toDateInputValue(today));
+    } else if (type === 'last30') {
+      const d = new Date();
+      d.setDate(d.getDate() - 29);
+      setCustomStartDate(toDateInputValue(d));
+      setCustomEndDate(toDateInputValue(today));
+    } else if (type === 'thisMonth') {
+      const d = new Date(today.getFullYear(), today.getMonth(), 1);
+      setCustomStartDate(toDateInputValue(d));
+      setCustomEndDate(toDateInputValue(today));
+    } else if (type === 'lastMonth') {
+      const firstDayLastMonth = new Date(today.getFullYear(), today.getMonth() - 1, 1);
+      const lastDayLastMonth = new Date(today.getFullYear(), today.getMonth(), 0);
+      setCustomStartDate(toDateInputValue(firstDayLastMonth));
+      setCustomEndDate(toDateInputValue(lastDayLastMonth));
+    }
+    setTimeFilter('custom');
+  };
+
+  // Quick mark paid action
   const handleQuickMarkPaid = async (orderId: string) => {
     if (updatingOrderId) return;
     setUpdatingOrderId(orderId);
@@ -128,97 +474,276 @@ export const SellerRevenueTab: React.FC<SellerRevenueTabProps> = ({ orders }) =>
     }
   };
 
-  const weekDaysData = useMemo(() => {
-    const days = [];
-    for (let i = 0; i < 7; i++) {
-      const d = new Date(startOfWeek);
-      d.setDate(d.getDate() + i);
-      const dStr = d.toISOString().split('T')[0];
-      const dayOrders = validOrders.filter(o => (o.createdAt || '').startsWith(dStr));
-      const amount = dayOrders.reduce((sum, o) => {
-        if (o.paymentStatus === 'paid') {
-          return sum + Math.max(0, (o.totalAmount || 0) - (o.depositTotal || 0));
-        }
-        return sum;
-      }, 0);
-      const totalAmt = dayOrders.reduce((sum, o) => sum + Math.max(0, (o.totalAmount || 0) - (o.depositTotal || 0)), 0);
-      days.push({
-        label: i === 6 ? 'CN' : 'T' + (i + 2),
-        dateStr: dStr,
-        amount,
-        totalAmt,
-        count: dayOrders.length,
-        paidCount: dayOrders.filter(o => o.paymentStatus === 'paid').length
-      });
-    }
-    return days;
-  }, [startOfWeek, validOrders]);
+  // CSV Export for filtered orders
+  const handleExportCSV = () => {
+    if (displayedOrders.length === 0) return;
+    const headers = ['Mã Đơn', 'Khách Hàng', 'Số Điện Thoại', 'Ngày Tạo', 'Trạng Thái Thu', 'Doanh Thu Thuần', 'Tiền Cọc', 'Tổng Đơn'];
+    const rows = displayedOrders.map(o => {
+      const net = Math.max(0, (o.totalAmount || 0) - (o.depositTotal || 0));
+      return [
+        o.code || '',
+        `"${(o.customerName || '').replace(/"/g, '""')}"`,
+        `"${o.customerPhone || ''}"`,
+        formatDateVN(o.createdAt || ''),
+        o.paymentStatus === 'paid' ? 'Đã thanh toán' : 'Chưa thu tiền',
+        net,
+        o.depositTotal || 0,
+        o.totalAmount || 0
+      ];
+    });
 
-  const maxDayAmount = Math.max(...weekDaysData.map(d => d.amount), 1);
+    const csvContent = '\uFEFF' + [headers.join(','), ...rows.map(r => r.join(','))].join('\n');
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.setAttribute('href', url);
+    link.setAttribute('download', `Bao_Cao_Doanh_Thu_${timeFilter}_${toDateInputValue(new Date())}.csv`);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  };
 
   return (
     <div className="space-y-6">
-      {/* Top Banner & Filter */}
-      <div className="bg-white rounded-3xl p-6 border border-gray-100 shadow-sm flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
-        <div>
-          <div className="flex items-center gap-2">
-            <div className="w-9 h-9 rounded-2xl bg-amber-50 text-amber-600 flex items-center justify-center shrink-0">
+      {/* Top Banner & Main Filter Bar */}
+      <div className="bg-white rounded-3xl p-6 border border-gray-100 shadow-sm space-y-4">
+        <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-2xl bg-amber-50 text-amber-600 flex items-center justify-center shrink-0 shadow-2xs">
               <TrendingUp className="w-5 h-5" />
             </div>
             <div>
-              <h3 className="font-serif font-bold text-xl text-gray-900">Thống Kê Doanh Thu Của Shop</h3>
-              <p className="text-xs text-gray-500">Theo dõi chi tiết dòng tiền bán váy, cho thuê và cọc khách hàng</p>
+              <div className="flex items-center gap-2">
+                <h3 className="font-serif font-bold text-xl text-gray-900">Thống Kê Doanh Thu Của Shop</h3>
+                <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-brand-50 text-brand-700 border border-brand-200">
+                  {periodTitle}
+                </span>
+              </div>
+              <p className="text-xs text-gray-500 mt-0.5">
+                Theo dõi chi tiết dòng tiền bán váy, cho thuê, tiền cọc theo từng tháng hoặc khoảng ngày bất kỳ
+              </p>
             </div>
           </div>
+
+          {/* Quick Filter Buttons */}
+          <div className="flex flex-wrap items-center bg-gray-100/90 p-1 rounded-2xl text-xs font-semibold gap-1">
+            <button
+              onClick={() => setTimeFilter('today')}
+              className={`px-3 py-1.5 rounded-xl transition-all ${
+                timeFilter === 'today' ? 'bg-white text-gray-900 shadow-xs font-bold' : 'text-gray-600 hover:text-gray-900'
+              }`}
+            >
+              Hôm nay
+            </button>
+            <button
+              onClick={() => setTimeFilter('yesterday')}
+              className={`px-3 py-1.5 rounded-xl transition-all ${
+                timeFilter === 'yesterday' ? 'bg-white text-gray-900 shadow-xs font-bold' : 'text-gray-600 hover:text-gray-900'
+              }`}
+            >
+              Hôm qua
+            </button>
+            <button
+              onClick={() => setTimeFilter('week')}
+              className={`px-3 py-1.5 rounded-xl transition-all ${
+                timeFilter === 'week' ? 'bg-white text-gray-900 shadow-xs font-bold' : 'text-gray-600 hover:text-gray-900'
+              }`}
+            >
+              Tuần này
+            </button>
+            <button
+              onClick={handleSelectCurrentMonth}
+              className={`px-3 py-1.5 rounded-xl transition-all ${
+                timeFilter === 'month' ? 'bg-white text-gray-900 shadow-xs font-bold' : 'text-gray-600 hover:text-gray-900'
+              }`}
+            >
+              Tháng này
+            </button>
+            <button
+              onClick={() => setTimeFilter('specific_month')}
+              className={`px-3 py-1.5 rounded-xl transition-all flex items-center gap-1 ${
+                timeFilter === 'specific_month' ? 'bg-brand-600 text-white shadow-xs font-bold' : 'text-gray-600 hover:text-gray-900'
+              }`}
+            >
+              <Calendar className="w-3.5 h-3.5" />
+              Từng tháng
+            </button>
+            <button
+              onClick={() => setTimeFilter('custom')}
+              className={`px-3 py-1.5 rounded-xl transition-all flex items-center gap-1 ${
+                timeFilter === 'custom' ? 'bg-brand-600 text-white shadow-xs font-bold' : 'text-gray-600 hover:text-gray-900'
+              }`}
+            >
+              <CalendarDays className="w-3.5 h-3.5" />
+              Từ ngày - Đến ngày
+            </button>
+            <button
+              onClick={() => setTimeFilter('all')}
+              className={`px-3 py-1.5 rounded-xl transition-all ${
+                timeFilter === 'all' ? 'bg-white text-gray-900 shadow-xs font-bold' : 'text-gray-600 hover:text-gray-900'
+              }`}
+            >
+              Tất cả
+            </button>
+          </div>
         </div>
 
-        <div className="flex items-center bg-gray-100 p-1 rounded-2xl text-xs font-semibold">
-          <button
-            onClick={() => setTimeFilter('today')}
-            className={`px-3 py-1.5 rounded-xl transition-all ${
-              timeFilter === 'today' ? 'bg-white text-gray-900 shadow-xs font-bold' : 'text-gray-600 hover:text-gray-900'
-            }`}
-          >
-            Hôm nay
-          </button>
-          <button
-            onClick={() => setTimeFilter('week')}
-            className={`px-3 py-1.5 rounded-xl transition-all ${
-              timeFilter === 'week' ? 'bg-white text-gray-900 shadow-xs font-bold' : 'text-gray-600 hover:text-gray-900'
-            }`}
-          >
-            Tuần này
-          </button>
-          <button
-            onClick={() => setTimeFilter('month')}
-            className={`px-3 py-1.5 rounded-xl transition-all ${
-              timeFilter === 'month' ? 'bg-white text-gray-900 shadow-xs font-bold' : 'text-gray-600 hover:text-gray-900'
-            }`}
-          >
-            Tháng này
-          </button>
-          <button
-            onClick={() => setTimeFilter('all')}
-            className={`px-3 py-1.5 rounded-xl transition-all ${
-              timeFilter === 'all' ? 'bg-white text-gray-900 shadow-xs font-bold' : 'text-gray-600 hover:text-gray-900'
-            }`}
-          >
-            Tất cả
-          </button>
-        </div>
+        {/* SUB-BAR 1: WHEN SPECIFIC_MONTH IS ACTIVE */}
+        {timeFilter === 'specific_month' && (
+          <div className="pt-3 border-t border-gray-100 flex flex-wrap items-center justify-between gap-3 bg-amber-50/50 p-3.5 rounded-2xl">
+            <div className="flex items-center gap-2">
+              <span className="text-xs font-bold text-gray-700 flex items-center gap-1.5">
+                <Calendar className="w-4 h-4 text-amber-600" /> Chọn tháng muốn xem:
+              </span>
+              
+              <div className="flex items-center gap-1 bg-white p-1 rounded-xl border border-gray-200 shadow-2xs">
+                <button
+                  onClick={handlePrevMonth}
+                  title="Tháng trước"
+                  className="p-1.5 text-gray-600 hover:text-gray-900 hover:bg-gray-100 rounded-lg transition-colors"
+                >
+                  <ChevronLeft className="w-4 h-4" />
+                </button>
+
+                <select
+                  value={selectedMonth}
+                  onChange={(e) => setSelectedMonth(Number(e.target.value))}
+                  className="bg-transparent font-bold text-xs text-gray-900 py-1 px-2 focus:outline-none cursor-pointer"
+                >
+                  {Array.from({ length: 12 }, (_, i) => i + 1).map((m) => (
+                    <option key={m} value={m}>Tháng {m}</option>
+                  ))}
+                </select>
+
+                <span className="text-gray-300 font-light">/</span>
+
+                <select
+                  value={selectedYear}
+                  onChange={(e) => setSelectedYear(Number(e.target.value))}
+                  className="bg-transparent font-bold text-xs text-gray-900 py-1 px-2 focus:outline-none cursor-pointer"
+                >
+                  {availableYears.map((y) => (
+                    <option key={y} value={y}>Năm {y}</option>
+                  ))}
+                </select>
+
+                <button
+                  onClick={handleNextMonth}
+                  title="Tháng sau"
+                  className="p-1.5 text-gray-600 hover:text-gray-900 hover:bg-gray-100 rounded-lg transition-colors"
+                >
+                  <ChevronRight className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <button
+                onClick={handleSelectCurrentMonth}
+                className="text-xs text-amber-800 hover:text-amber-950 font-semibold px-2.5 py-1.5 rounded-xl hover:bg-amber-100/60 transition-colors flex items-center gap-1"
+              >
+                <RotateCcw className="w-3.5 h-3.5" /> Về tháng hiện tại
+              </button>
+              
+              <button
+                onClick={() => setShowMonthTable(!showMonthTable)}
+                className="text-xs bg-white text-gray-800 border border-gray-200 font-bold px-3 py-1.5 rounded-xl shadow-2xs hover:bg-gray-50 flex items-center gap-1.5 transition-colors"
+              >
+                <BarChart3 className="w-3.5 h-3.5 text-brand-600" />
+                {showMonthTable ? 'Ẩn bảng 12 tháng' : 'Xem bảng 12 tháng'}
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* SUB-BAR 2: WHEN CUSTOM DATE RANGE IS ACTIVE */}
+        {timeFilter === 'custom' && (
+          <div className="pt-3 border-t border-gray-100 flex flex-wrap items-center justify-between gap-3 bg-brand-50/40 p-3.5 rounded-2xl">
+            <div className="flex flex-wrap items-center gap-3">
+              <span className="text-xs font-bold text-gray-700 flex items-center gap-1.5">
+                <CalendarDays className="w-4 h-4 text-brand-600" /> Khoảng ngày:
+              </span>
+
+              <div className="flex items-center gap-2">
+                <label className="text-[11px] text-gray-500 font-medium">Từ ngày:</label>
+                <input
+                  type="date"
+                  value={customStartDate}
+                  onChange={(e) => setCustomStartDate(e.target.value)}
+                  className="bg-white border border-gray-200 text-xs text-gray-800 font-bold px-3 py-1.5 rounded-xl shadow-2xs focus:ring-2 focus:ring-brand-500/20 focus:border-brand-500"
+                />
+              </div>
+
+              <div className="flex items-center gap-2">
+                <label className="text-[11px] text-gray-500 font-medium">Đến ngày:</label>
+                <input
+                  type="date"
+                  value={customEndDate}
+                  onChange={(e) => setCustomEndDate(e.target.value)}
+                  className="bg-white border border-gray-200 text-xs text-gray-800 font-bold px-3 py-1.5 rounded-xl shadow-2xs focus:ring-2 focus:ring-brand-500/20 focus:border-brand-500"
+                />
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+              <span className="text-gray-400 font-medium mr-1">Chọn nhanh:</span>
+              <button
+                onClick={() => handleSetQuickRange('last7')}
+                className="px-2.5 py-1 bg-white hover:bg-brand-100/60 text-gray-700 rounded-lg border border-gray-200 transition-colors font-medium"
+              >
+                7 ngày qua
+              </button>
+              <button
+                onClick={() => handleSetQuickRange('last30')}
+                className="px-2.5 py-1 bg-white hover:bg-brand-100/60 text-gray-700 rounded-lg border border-gray-200 transition-colors font-medium"
+              >
+                30 ngày qua
+              </button>
+              <button
+                onClick={() => handleSetQuickRange('thisMonth')}
+                className="px-2.5 py-1 bg-white hover:bg-brand-100/60 text-gray-700 rounded-lg border border-gray-200 transition-colors font-medium"
+              >
+                Tháng này
+              </button>
+              <button
+                onClick={() => handleSetQuickRange('lastMonth')}
+                className="px-2.5 py-1 bg-white hover:bg-brand-100/60 text-gray-700 rounded-lg border border-gray-200 transition-colors font-medium"
+              >
+                Tháng trước
+              </button>
+            </div>
+          </div>
+        )}
       </div>
 
-      {/* 4 Cards: Today, This Week, This Month, Total */}
+      {/* 4 HIGHLIGHT CARDS */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        {/* Today */}
+        {/* Card 1: Selected Period Revenue (Focus) */}
+        <div className="bg-gradient-to-br from-brand-50 via-white to-amber-50/30 p-5 rounded-3xl border-2 border-brand-200 shadow-sm relative overflow-hidden">
+          <div className="flex items-center justify-between text-xs text-brand-700 font-bold mb-2">
+            <span className="truncate pr-1">Thực Thu: {periodTitle}</span>
+            <span className="p-1.5 bg-brand-100 text-brand-700 rounded-xl shrink-0"><Sparkles className="w-4 h-4" /></span>
+          </div>
+          <h4 className="font-serif text-2xl font-bold text-brand-950 font-mono">{formatVND(stats.current.paidRevenue)}</h4>
+          <div className="mt-2.5 flex items-center justify-between text-[11px] pt-2 border-t border-brand-100">
+            <span className="text-gray-600 font-medium">{stats.current.paidCount}/{stats.current.count} đơn đã thu</span>
+            {stats.current.unpaidRevenue > 0 ? (
+              <span className="text-amber-700 font-bold">Chờ: {formatVND(stats.current.unpaidRevenue)}</span>
+            ) : (
+              <span className="text-emerald-700 font-bold">✓ Đã thu đủ</span>
+            )}
+          </div>
+        </div>
+
+        {/* Card 2: Today */}
         <div className="bg-white p-5 rounded-3xl border border-gray-100 shadow-sm relative overflow-hidden">
           <div className="flex items-center justify-between text-xs text-gray-500 mb-2">
-            <span>Thực Thu Hôm nay</span>
+            <span>Thực Thu Hôm Nay</span>
             <span className="p-1.5 bg-blue-50 text-blue-600 rounded-xl"><Clock className="w-4 h-4" /></span>
           </div>
-          <h4 className="font-serif text-xl font-bold text-gray-900">{formatVND(stats.today.paidRevenue)}</h4>
-          <div className="mt-2 flex items-center justify-between text-[11px]">
-            <span className="text-gray-500">{stats.today.paidCount}/{stats.today.count} đơn đã thu</span>
+          <h4 className="font-serif text-xl font-bold text-gray-900 font-mono">{formatVND(stats.today.paidRevenue)}</h4>
+          <div className="mt-2.5 flex items-center justify-between text-[11px] pt-2 border-t border-gray-100">
+            <span className="text-gray-500">{stats.today.paidCount}/{stats.today.count} đơn</span>
             {stats.today.unpaidRevenue > 0 ? (
               <span className="text-amber-600 font-bold">Chờ: {formatVND(stats.today.unpaidRevenue)}</span>
             ) : (
@@ -227,49 +752,32 @@ export const SellerRevenueTab: React.FC<SellerRevenueTabProps> = ({ orders }) =>
           </div>
         </div>
 
-        {/* This Week */}
-        <div className="bg-gradient-to-br from-brand-50 to-white p-5 rounded-3xl border border-brand-100 shadow-sm relative overflow-hidden">
-          <div className="flex items-center justify-between text-xs text-brand-700 font-medium mb-2">
-            <span>Thực Thu Tuần này</span>
-            <span className="p-1.5 bg-brand-100 text-brand-700 rounded-xl"><Calendar className="w-4 h-4" /></span>
-          </div>
-          <h4 className="font-serif text-xl font-bold text-brand-900">{formatVND(stats.week.paidRevenue)}</h4>
-          <div className="mt-2 flex items-center justify-between text-[11px]">
-            <span className="text-brand-700 font-medium">{stats.week.paidCount}/{stats.week.count} đơn đã thu</span>
-            {stats.week.unpaidRevenue > 0 ? (
-              <span className="text-amber-700 font-bold">Chờ: {formatVND(stats.week.unpaidRevenue)}</span>
-            ) : (
-              <span className="text-brand-700 font-bold">T2 - CN</span>
-            )}
-          </div>
-        </div>
-
-        {/* This Month */}
+        {/* Card 3: This Month / Selected Month */}
         <div className="bg-white p-5 rounded-3xl border border-gray-100 shadow-sm relative overflow-hidden">
           <div className="flex items-center justify-between text-xs text-gray-500 mb-2">
-            <span>Thực Thu Tháng {now.getMonth() + 1}</span>
-            <span className="p-1.5 bg-emerald-50 text-emerald-600 rounded-xl"><TrendingUp className="w-4 h-4" /></span>
+            <span>Thực Thu Tháng {timeFilter === 'specific_month' ? `${selectedMonth}/${selectedYear}` : `${now.getMonth() + 1}/${now.getFullYear()}`}</span>
+            <span className="p-1.5 bg-emerald-50 text-emerald-600 rounded-xl"><Calendar className="w-4 h-4" /></span>
           </div>
-          <h4 className="font-serif text-xl font-bold text-gray-900">{formatVND(stats.month.paidRevenue)}</h4>
-          <div className="mt-2 flex items-center justify-between text-[11px]">
-            <span className="text-gray-500">{stats.month.paidCount}/{stats.month.count} đơn đã thu</span>
-            {stats.month.unpaidRevenue > 0 ? (
-              <span className="text-amber-600 font-bold">Chờ: {formatVND(stats.month.unpaidRevenue)}</span>
-            ) : (
-              <span className="text-emerald-600 font-medium">Tháng hiện tại</span>
-            )}
+          <h4 className="font-serif text-xl font-bold text-gray-900 font-mono">
+            {formatVND(timeFilter === 'specific_month' ? stats.current.paidRevenue : stats.currentMonth.paidRevenue)}
+          </h4>
+          <div className="mt-2.5 flex items-center justify-between text-[11px] pt-2 border-t border-gray-100">
+            <span className="text-gray-500">
+              {timeFilter === 'specific_month' ? stats.current.paidCount : stats.currentMonth.paidCount} đơn đã thanh toán
+            </span>
+            <span className="text-emerald-600 font-medium">Theo tháng</span>
           </div>
         </div>
 
-        {/* Total Accumulation */}
+        {/* Card 4: Total Accumulation */}
         <div className="bg-white p-5 rounded-3xl border border-gray-100 shadow-sm relative overflow-hidden">
           <div className="flex items-center justify-between text-xs text-gray-500 mb-2">
             <span>Tổng Thực Thu Toàn Shop</span>
             <span className="p-1.5 bg-purple-50 text-purple-600 rounded-xl"><Layers className="w-4 h-4" /></span>
           </div>
-          <h4 className="font-serif text-xl font-bold text-gray-900">{formatVND(stats.total.paidRevenue)}</h4>
-          <div className="mt-2 flex items-center justify-between text-[11px]">
-            <span className="text-gray-500">{stats.total.paidCount} đơn đã thu</span>
+          <h4 className="font-serif text-xl font-bold text-gray-900 font-mono">{formatVND(stats.total.paidRevenue)}</h4>
+          <div className="mt-2.5 flex items-center justify-between text-[11px] pt-2 border-t border-gray-100">
+            <span className="text-gray-500">{stats.total.paidCount}/{stats.total.count} đơn</span>
             {stats.total.unpaidRevenue > 0 ? (
               <span className="text-amber-600 font-bold">Chờ: {formatVND(stats.total.unpaidRevenue)}</span>
             ) : (
@@ -279,60 +787,139 @@ export const SellerRevenueTab: React.FC<SellerRevenueTabProps> = ({ orders }) =>
         </div>
       </div>
 
-      {/* Week Breakdown Bar Chart & Category Split */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* Daily Bar Chart in This Week */}
-        <div className="lg:col-span-2 bg-white p-6 rounded-3xl border border-gray-100 shadow-sm space-y-4">
-          <div className="flex items-center justify-between border-b border-gray-100 pb-3">
+      {/* OPTIONAL EXPANDABLE: 12-MONTH OVERVIEW TABLE */}
+      {showMonthTable && (
+        <div className="bg-white rounded-3xl p-6 border border-gray-100 shadow-sm space-y-4">
+          <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 border-b border-gray-100 pb-3">
             <div>
-              <h4 className="font-serif font-bold text-base text-gray-900">Biến Động Doanh Thu Thực Thu 7 Ngày</h4>
-              <p className="text-xs text-gray-500">Số tiền khách đã hoàn tất thanh toán theo từng ngày trong tuần</p>
+              <h4 className="font-serif font-bold text-base text-gray-900 flex items-center gap-2">
+                <BarChart3 className="w-4 h-4 text-brand-600" /> Bảng Tổng Hợp Doanh Thu 12 Tháng Năm {selectedYear}
+              </h4>
+              <p className="text-xs text-gray-500">Bấm nút &quot;Xem tháng này&quot; để lọc chi tiết các đơn hàng của từng tháng</p>
             </div>
-            <span className="text-xs font-bold text-brand-600 bg-brand-50 px-2.5 py-1 rounded-xl border border-brand-200">
-              {formatVND(stats.week.paidRevenue)}
-            </span>
+            <div className="flex items-center gap-2">
+              <select
+                value={selectedYear}
+                onChange={(e) => setSelectedYear(Number(e.target.value))}
+                className="bg-gray-50 border border-gray-200 text-xs font-bold py-1 px-3 rounded-xl cursor-pointer"
+              >
+                {availableYears.map(y => (
+                  <option key={y} value={y}>Năm {y}</option>
+                ))}
+              </select>
+            </div>
           </div>
 
-          <div className="grid grid-cols-7 gap-2 pt-6 items-end h-48">
-            {weekDaysData.map((d, idx) => {
-              const heightPct = Math.max(8, Math.round((d.amount / maxDayAmount) * 100));
-              const isToday = d.dateStr === todayStr;
+          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-3 pt-1">
+            {yearMonthsData.map(m => {
+              const isSelected = timeFilter === 'specific_month' && selectedMonth === m.month;
+              const isCurrent = m.month === (now.getMonth() + 1) && selectedYear === now.getFullYear();
               return (
-                <div key={idx} className="flex flex-col items-center h-full justify-end group">
-                  <span className="text-[10px] text-gray-500 font-semibold mb-1 opacity-0 group-hover:opacity-100 transition-opacity">
-                    {d.amount > 0 ? formatVND(d.amount) : '0đ'}
-                  </span>
-                  <div className="w-full max-w-[36px] bg-gray-100 rounded-xl h-full flex items-end p-1">
-                    <div 
-                      style={{ height: `${heightPct}%` }}
-                      className={`w-full rounded-lg transition-all duration-500 ${
-                        isToday 
-                          ? 'bg-brand-600 shadow-md shadow-brand-500/30' 
-                          : d.amount > 0 ? 'bg-amber-400 hover:bg-amber-500' : 'bg-transparent'
-                      }`}
-                    />
+                <div
+                  key={m.month}
+                  onClick={() => {
+                    setSelectedMonth(m.month);
+                    setTimeFilter('specific_month');
+                  }}
+                  className={`p-3.5 rounded-2xl border transition-all cursor-pointer text-left relative ${
+                    isSelected 
+                      ? 'bg-brand-50/80 border-brand-500 ring-2 ring-brand-500/20 shadow-xs' 
+                      : isCurrent
+                      ? 'bg-amber-50/30 border-amber-300 hover:border-brand-400'
+                      : 'bg-gray-50/60 border-gray-200/80 hover:bg-gray-50 hover:border-gray-300'
+                  }`}
+                >
+                  <div className="flex items-center justify-between text-xs mb-1.5">
+                    <span className="font-bold text-gray-900">{m.label}</span>
+                    {isCurrent && (
+                      <span className="text-[9px] bg-amber-100 text-amber-800 font-bold px-1.5 py-0.2 rounded-full">Hiện tại</span>
+                    )}
                   </div>
-                  <span className={`text-xs font-bold mt-2 ${isToday ? 'text-brand-600 underline' : 'text-gray-600'}`}>
-                    {d.label}
-                  </span>
-                  <span className="text-[9px] text-gray-400">
-                    {d.paidCount}/{d.count} đơn
-                  </span>
+                  <div className="font-mono font-bold text-xs text-brand-700">
+                    {formatVND(m.stats.paidRevenue)}
+                  </div>
+                  <div className="mt-1 flex items-center justify-between text-[10px] text-gray-500">
+                    <span>{m.stats.paidCount} đơn</span>
+                    {m.stats.unpaidRevenue > 0 && (
+                      <span className="text-amber-600 font-semibold">Chờ {formatVND(m.stats.unpaidRevenue)}</span>
+                    )}
+                  </div>
                 </div>
               );
             })}
           </div>
         </div>
+      )}
 
-        {/* Revenue Composition (Rent vs Buy & Deposit) */}
+      {/* CHART & CASH FLOW SUMMARY */}
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        {/* Dynamic Bar Chart */}
+        <div className="lg:col-span-2 bg-white p-6 rounded-3xl border border-gray-100 shadow-sm space-y-4">
+          <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between border-b border-gray-100 pb-3 gap-2">
+            <div>
+              <h4 className="font-serif font-bold text-base text-gray-900">{chartData.title}</h4>
+              <p className="text-xs text-gray-500">Biểu diễn số tiền thực thu đã hoàn tất thanh toán</p>
+            </div>
+            <span className="text-xs font-bold text-brand-600 bg-brand-50 px-3 py-1 rounded-xl border border-brand-200">
+              Tổng thực thu: {formatVND(stats.current.paidRevenue)}
+            </span>
+          </div>
+
+          {/* Chart Bars */}
+          <div className="pt-6">
+            {chartData.items.length > 0 ? (
+              <div className="flex items-end gap-1.5 sm:gap-2 h-52 overflow-x-auto pb-2 scrollbar-thin">
+                {chartData.items.map((item, idx) => {
+                  const heightPct = Math.max(6, Math.round((item.amount / maxChartAmount) * 100));
+                  return (
+                    <div 
+                      key={idx} 
+                      className="flex-1 min-w-[28px] max-w-[48px] flex flex-col items-center h-full justify-end group relative"
+                    >
+                      {/* Tooltip on hover */}
+                      <div className="absolute -top-10 opacity-0 group-hover:opacity-100 transition-opacity bg-gray-900 text-white text-[10px] py-1 px-2 rounded-lg pointer-events-none whitespace-nowrap z-20 shadow-md">
+                        <div className="font-bold">{item.subLabel || item.label}: {formatVND(item.amount)}</div>
+                        <div className="text-gray-300 text-[9px]">{item.paidCount}/{item.count} đơn đã thu</div>
+                      </div>
+
+                      <div className="w-full bg-gray-100/80 rounded-xl h-full flex items-end p-1">
+                        <div 
+                          style={{ height: `${heightPct}%` }}
+                          className={`w-full rounded-lg transition-all duration-300 ${
+                            item.isToday 
+                              ? 'bg-brand-600 shadow-md shadow-brand-500/30 ring-1 ring-brand-700' 
+                              : item.amount > 0 ? 'bg-amber-400 group-hover:bg-amber-500' : 'bg-transparent'
+                          }`}
+                        />
+                      </div>
+
+                      <span className={`text-[11px] font-bold mt-2 truncate max-w-full ${item.isToday ? 'text-brand-600 underline' : 'text-gray-600'}`}>
+                        {item.label}
+                      </span>
+                      <span className="text-[9px] text-gray-400">
+                        {item.count > 0 ? `${item.paidCount}đ` : '-'}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="h-48 flex items-center justify-center text-gray-400 text-xs">
+                Chưa có dữ liệu biểu đồ cho khoảng thời gian này.
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Revenue Breakdown */}
         <div className="bg-white p-6 rounded-3xl border border-gray-100 shadow-sm space-y-4">
           <div className="border-b border-gray-100 pb-3">
             <h4 className="font-serif font-bold text-base text-gray-900">Cơ Cấu Nguồn Thu & Dòng Tiền</h4>
-            <p className="text-xs text-gray-500">Phân loại chi tiết ({timeFilter === 'week' ? 'Tuần này' : timeFilter === 'month' ? 'Tháng này' : timeFilter === 'today' ? 'Hôm nay' : 'Tất cả'})</p>
+            <p className="text-xs text-gray-500">Phân loại theo ({periodTitle})</p>
           </div>
 
           <div className="space-y-3 pt-1">
-            {/* Thực thu đã vào tài khoản / két */}
+            {/* Thực thu đã vào tài khoản */}
             <div className="p-3.5 rounded-2xl bg-emerald-50 border border-emerald-200">
               <div className="flex justify-between items-center text-xs mb-1">
                 <span className="font-bold text-emerald-900 flex items-center gap-1.5">
@@ -358,11 +945,23 @@ export const SellerRevenueTab: React.FC<SellerRevenueTabProps> = ({ orders }) =>
             <div className="p-3 rounded-2xl bg-gray-50 border border-gray-100">
               <div className="flex justify-between items-center text-xs mb-1">
                 <span className="font-medium text-gray-700 flex items-center gap-1.5">
-                  <Calendar className="w-3.5 h-3.5 text-gray-500" /> Doanh thu Cho Thuê
+                  <Calendar className="w-3.5 h-3.5 text-gray-500" /> Doanh Thu Cho Thuê
                 </span>
                 <span className="font-bold text-gray-900 font-mono">{formatVND(stats.current.rentRevenue)}</span>
               </div>
             </div>
+
+            {/* Buy Revenue */}
+            {stats.current.buyRevenue > 0 && (
+              <div className="p-3 rounded-2xl bg-gray-50 border border-gray-100">
+                <div className="flex justify-between items-center text-xs mb-1">
+                  <span className="font-medium text-gray-700 flex items-center gap-1.5">
+                    <ShoppingBag className="w-3.5 h-3.5 text-gray-500" /> Doanh Thu Bán Đứt
+                  </span>
+                  <span className="font-bold text-gray-900 font-mono">{formatVND(stats.current.buyRevenue)}</span>
+                </div>
+              </div>
+            )}
 
             {/* Deposit Holding */}
             <div className="p-3 rounded-2xl bg-gray-50 border border-gray-100">
@@ -372,49 +971,76 @@ export const SellerRevenueTab: React.FC<SellerRevenueTabProps> = ({ orders }) =>
                 </span>
                 <span className="font-bold text-gray-900 font-mono">{formatVND(stats.current.depositTotal)}</span>
               </div>
+              <p className="text-[10px] text-gray-400 mt-0.5">Tiền cọc giữ hộ khách, hoàn lại khi khách trả đồ</p>
             </div>
           </div>
         </div>
       </div>
 
-      {/* Orders Contributing to this Period */}
+      {/* ORDERS CONTRIBUTING TO THIS PERIOD */}
       <div className="bg-white rounded-3xl p-6 border border-gray-100 shadow-sm space-y-4">
-        <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 border-b border-gray-100 pb-3">
+        <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-3 border-b border-gray-100 pb-3">
           <div>
-            <h4 className="font-serif font-bold text-base text-gray-900">
-              Danh Sách Đơn Hàng Góp Doanh Thu ({displayedOrders.length} đơn)
+            <h4 className="font-serif font-bold text-base text-gray-900 flex items-center gap-2">
+              Danh Sách Đơn Hàng ({displayedOrders.length} / {timeFilteredOrders.length} đơn)
             </h4>
             <p className="text-xs text-gray-500">
-              Bấm nút &quot;Thu Tiền&quot; để xác nhận đơn đã thanh toán và ghi nhận vào thực thu
+              {periodTitle} • Bấm nút &quot;Thu Tiền&quot; để xác nhận đơn đã hoàn tất thanh toán
             </p>
           </div>
 
-          {/* Payment filter pills */}
-          <div className="flex items-center gap-1.5 bg-gray-100 p-1 rounded-2xl text-xs font-semibold">
-            <button
-              onClick={() => setPaymentFilter('all')}
-              className={`px-3 py-1.5 rounded-xl transition-all ${
-                paymentFilter === 'all' ? 'bg-white text-gray-900 shadow-xs font-bold' : 'text-gray-600 hover:text-gray-900'
-              }`}
-            >
-              Tất cả ({timeFilteredOrders.length})
-            </button>
-            <button
-              onClick={() => setPaymentFilter('paid')}
-              className={`px-3 py-1.5 rounded-xl transition-all ${
-                paymentFilter === 'paid' ? 'bg-emerald-600 text-white shadow-xs font-bold' : 'text-gray-600 hover:text-gray-900'
-              }`}
-            >
-              ✓ Đã thu ({stats.current.paidCount})
-            </button>
-            <button
-              onClick={() => setPaymentFilter('unpaid')}
-              className={`px-3 py-1.5 rounded-xl transition-all ${
-                paymentFilter === 'unpaid' ? 'bg-amber-500 text-white shadow-xs font-bold' : 'text-gray-600 hover:text-gray-900'
-              }`}
-            >
-              ⏳ Chưa thu ({stats.current.unpaidCount})
-            </button>
+          <div className="flex flex-wrap items-center gap-2 w-full lg:w-auto">
+            {/* Search Input */}
+            <div className="relative flex-1 sm:w-64">
+              <Search className="w-3.5 h-3.5 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                placeholder="Tìm mã đơn, tên, SĐT khách..."
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                className="w-full pl-8 pr-3 py-1.5 bg-gray-50 border border-gray-200 text-xs rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand-500/20"
+              />
+            </div>
+
+            {/* Payment filter pills */}
+            <div className="flex items-center gap-1 bg-gray-100 p-1 rounded-2xl text-xs font-semibold">
+              <button
+                onClick={() => setPaymentFilter('all')}
+                className={`px-3 py-1.5 rounded-xl transition-all ${
+                  paymentFilter === 'all' ? 'bg-white text-gray-900 shadow-xs font-bold' : 'text-gray-600 hover:text-gray-900'
+                }`}
+              >
+                Tất cả ({timeFilteredOrders.length})
+              </button>
+              <button
+                onClick={() => setPaymentFilter('paid')}
+                className={`px-3 py-1.5 rounded-xl transition-all ${
+                  paymentFilter === 'paid' ? 'bg-emerald-600 text-white shadow-xs font-bold' : 'text-gray-600 hover:text-gray-900'
+                }`}
+              >
+                ✓ Đã thu ({stats.current.paidCount})
+              </button>
+              <button
+                onClick={() => setPaymentFilter('unpaid')}
+                className={`px-3 py-1.5 rounded-xl transition-all ${
+                  paymentFilter === 'unpaid' ? 'bg-amber-500 text-white shadow-xs font-bold' : 'text-gray-600 hover:text-gray-900'
+                }`}
+              >
+                ⏳ Chưa thu ({stats.current.unpaidCount})
+              </button>
+            </div>
+
+            {/* Export CSV Button */}
+            {displayedOrders.length > 0 && (
+              <button
+                onClick={handleExportCSV}
+                title="Tải file Excel / CSV báo cáo"
+                className="p-1.5 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-xl transition-colors flex items-center gap-1 text-xs font-bold px-3 py-1.5"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Xuất CSV</span>
+              </button>
+            )}
           </div>
         </div>
 
@@ -428,7 +1054,7 @@ export const SellerRevenueTab: React.FC<SellerRevenueTabProps> = ({ orders }) =>
                   <th className="py-3 px-3">Sản Phẩm</th>
                   <th className="py-3 px-3">Ngày Tạo</th>
                   <th className="py-3 px-3 text-center">Thanh Toán</th>
-                  <th className="py-3 px-3 text-right">Doanh Thu Thuê</th>
+                  <th className="py-3 px-3 text-right">Doanh Thu Thuần</th>
                   <th className="py-3 px-3 text-center rounded-r-xl">Thao Tác</th>
                 </tr>
               </thead>
@@ -500,7 +1126,7 @@ export const SellerRevenueTab: React.FC<SellerRevenueTabProps> = ({ orders }) =>
           </div>
         ) : (
           <div className="text-center py-10 text-gray-400 text-xs">
-            Không có đơn hàng nào khớp với điều kiện lọc.
+            {searchQuery.trim() ? 'Không tìm thấy đơn hàng nào khớp với từ khóa tìm kiếm.' : 'Không có đơn hàng nào trong khoảng thời gian đã chọn.'}
           </div>
         )}
       </div>
