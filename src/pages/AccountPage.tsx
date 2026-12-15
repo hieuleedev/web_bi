@@ -1521,7 +1521,7 @@ export const AccountPage: React.FC<AccountPageProps> = ({
                                 </span>
                                 {order.depositTotal > 0 && (
                                   <span className="text-[10px] text-amber-700 block font-medium">
-                                    {order.status === 'completed' || order.status === 'returned'
+                                    {order.status === 'completed' || order.status === 'returned' || order.depositStatus === 'refunded'
                                       ? `(Đã hoàn cọc ${formatVND(order.depositTotal)})`
                                       : `(Cọc đang giữ: ${formatVND(order.depositTotal)})`}
                                   </span>

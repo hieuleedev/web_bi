@@ -17,7 +17,9 @@ import {
   Search,
   Download,
   Sparkles,
-  ShoppingBag
+  ShoppingBag,
+  Wallet,
+  Undo2
 } from 'lucide-react';
 import { Order } from '../../types';
 import { formatVND, formatDateVN } from '../../utils/helpers';
@@ -29,6 +31,14 @@ interface SellerRevenueTabProps {
 
 type TimeFilterType = 'today' | 'yesterday' | 'week' | 'month' | 'specific_month' | 'custom' | 'all';
 
+const isDepositUnreturned = (o: Order): boolean => {
+  if (o.status === 'cancelled') return false;
+  if ((o.depositTotal || 0) <= 0) return false;
+  if (o.depositStatus === 'refunded' || o.depositStatus === 'deducted') return false;
+  if (o.status === 'completed' || o.status === 'returned') return false;
+  return true;
+};
+
 const toDateInputValue = (d: Date): string => {
   const year = d.getFullYear();
   const month = String(d.getMonth() + 1).padStart(2, '0');
@@ -37,7 +47,7 @@ const toDateInputValue = (d: Date): string => {
 };
 
 export const SellerRevenueTab: React.FC<SellerRevenueTabProps> = ({ orders }) => {
-  const { updateOrderPaymentStatus } = useOrders();
+  const { updateOrderPaymentStatus, updateOrder } = useOrders();
   
   const now = useMemo(() => new Date(), []);
   
@@ -55,10 +65,11 @@ export const SellerRevenueTab: React.FC<SellerRevenueTabProps> = ({ orders }) =>
     return toDateInputValue(new Date());
   });
 
-  const [paymentFilter, setPaymentFilter] = useState<'all' | 'paid' | 'unpaid'>('all');
+  const [paymentFilter, setPaymentFilter] = useState<'all' | 'paid' | 'unpaid' | 'unreturned_deposit'>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [showMonthTable, setShowMonthTable] = useState(false);
   const [updatingOrderId, setUpdatingOrderId] = useState<string | null>(null);
+  const [refundingOrderId, setRefundingOrderId] = useState<string | null>(null);
 
   // Valid orders (not cancelled)
   const validOrders = useMemo(() => {
@@ -170,9 +181,10 @@ export const SellerRevenueTab: React.FC<SellerRevenueTabProps> = ({ orders }) =>
   // Filter by payment status and text search
   const displayedOrders = useMemo(() => {
     return timeFilteredOrders.filter(o => {
-      // Payment filter
+      // Payment / Deposit filter
       if (paymentFilter === 'paid' && o.paymentStatus !== 'paid') return false;
       if (paymentFilter === 'unpaid' && o.paymentStatus === 'paid') return false;
+      if (paymentFilter === 'unreturned_deposit' && !isDepositUnreturned(o)) return false;
 
       // Text search
       if (searchQuery.trim()) {
@@ -198,6 +210,10 @@ export const SellerRevenueTab: React.FC<SellerRevenueTabProps> = ({ orders }) =>
     let rentRevenue = 0;
     let buyRevenue = 0;
     let depositTotal = 0;
+    let unreturnedDepositTotal = 0;
+    let unreturnedDepositCount = 0;
+    let refundedDepositTotal = 0;
+    let refundedDepositCount = 0;
     let paidCount = 0;
     let unpaidCount = 0;
 
@@ -213,7 +229,17 @@ export const SellerRevenueTab: React.FC<SellerRevenueTabProps> = ({ orders }) =>
         unpaidRevenue += orderRevenue;
         unpaidCount++;
       }
-      depositTotal += (o.depositTotal || 0);
+      const dep = o.depositTotal || 0;
+      depositTotal += dep;
+      if (dep > 0) {
+        if (isDepositUnreturned(o)) {
+          unreturnedDepositTotal += dep;
+          unreturnedDepositCount++;
+        } else {
+          refundedDepositTotal += dep;
+          refundedDepositCount++;
+        }
+      }
       o.items.forEach(i => {
         if (i.mode === 'rent') {
           rentRevenue += ((i.price || 0) * (i.quantity || 1));
@@ -229,7 +255,11 @@ export const SellerRevenueTab: React.FC<SellerRevenueTabProps> = ({ orders }) =>
       unpaidRevenue, 
       rentRevenue, 
       buyRevenue, 
-      depositTotal, 
+      depositTotal,
+      unreturnedDepositTotal,
+      unreturnedDepositCount,
+      refundedDepositTotal,
+      refundedDepositCount,
       count: list.length,
       paidCount,
       unpaidCount
@@ -474,12 +504,34 @@ export const SellerRevenueTab: React.FC<SellerRevenueTabProps> = ({ orders }) =>
     }
   };
 
+  // Quick mark deposit refunded action
+  const handleQuickRefundDeposit = async (order: Order) => {
+    if (refundingOrderId) return;
+    const confirmed = window.confirm(
+      `Xác nhận đã hoàn trả tiền cọc ${formatVND(order.depositTotal || 0)} cho khách "${order.customerName}" (đơn ${order.code})?`
+    );
+    if (!confirmed) return;
+    setRefundingOrderId(order.id);
+    try {
+      await updateOrder(order.id, { depositStatus: 'refunded' });
+    } catch (e) {
+      console.error(e);
+    } finally {
+      setRefundingOrderId(null);
+    }
+  };
+
   // CSV Export for filtered orders
   const handleExportCSV = () => {
     if (displayedOrders.length === 0) return;
-    const headers = ['Mã Đơn', 'Khách Hàng', 'Số Điện Thoại', 'Ngày Tạo', 'Trạng Thái Thu', 'Doanh Thu Thuần', 'Tiền Cọc', 'Tổng Đơn'];
+    const headers = ['Mã Đơn', 'Khách Hàng', 'Số Điện Thoại', 'Ngày Tạo', 'Trạng Thái Thu', 'Doanh Thu Thuần', 'Tiền Cọc', 'Trạng Thái Cọc', 'Tổng Đơn'];
     const rows = displayedOrders.map(o => {
       const net = Math.max(0, (o.totalAmount || 0) - (o.depositTotal || 0));
+      const depStatusText = (o.depositTotal || 0) <= 0
+        ? 'Không có cọc'
+        : isDepositUnreturned(o)
+        ? 'Chưa trả cọc'
+        : 'Đã hoàn cọc';
       return [
         o.code || '',
         `"${(o.customerName || '').replace(/"/g, '""')}"`,
@@ -488,6 +540,7 @@ export const SellerRevenueTab: React.FC<SellerRevenueTabProps> = ({ orders }) =>
         o.paymentStatus === 'paid' ? 'Đã thanh toán' : 'Chưa thu tiền',
         net,
         o.depositTotal || 0,
+        depStatusText,
         o.totalAmount || 0
       ];
     });
@@ -716,15 +769,15 @@ export const SellerRevenueTab: React.FC<SellerRevenueTabProps> = ({ orders }) =>
         )}
       </div>
 
-      {/* 4 HIGHLIGHT CARDS */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      {/* 5 HIGHLIGHT CARDS */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
         {/* Card 1: Selected Period Revenue (Focus) */}
         <div className="bg-gradient-to-br from-brand-50 via-white to-amber-50/30 p-5 rounded-3xl border-2 border-brand-200 shadow-sm relative overflow-hidden">
           <div className="flex items-center justify-between text-xs text-brand-700 font-bold mb-2">
             <span className="truncate pr-1">Thực Thu: {periodTitle}</span>
             <span className="p-1.5 bg-brand-100 text-brand-700 rounded-xl shrink-0"><Sparkles className="w-4 h-4" /></span>
           </div>
-          <h4 className="font-serif text-2xl font-bold text-brand-950 font-mono">{formatVND(stats.current.paidRevenue)}</h4>
+          <h4 className="font-serif text-xl xl:text-2xl font-bold text-brand-950 font-mono">{formatVND(stats.current.paidRevenue)}</h4>
           <div className="mt-2.5 flex items-center justify-between text-[11px] pt-2 border-t border-brand-100">
             <span className="text-gray-600 font-medium">{stats.current.paidCount}/{stats.current.count} đơn đã thu</span>
             {stats.current.unpaidRevenue > 0 ? (
@@ -763,7 +816,7 @@ export const SellerRevenueTab: React.FC<SellerRevenueTabProps> = ({ orders }) =>
           </h4>
           <div className="mt-2.5 flex items-center justify-between text-[11px] pt-2 border-t border-gray-100">
             <span className="text-gray-500">
-              {timeFilter === 'specific_month' ? stats.current.paidCount : stats.currentMonth.paidCount} đơn đã thanh toán
+              {timeFilter === 'specific_month' ? stats.current.paidCount : stats.currentMonth.paidCount} đơn đã thu
             </span>
             <span className="text-emerald-600 font-medium">Theo tháng</span>
           </div>
@@ -783,6 +836,28 @@ export const SellerRevenueTab: React.FC<SellerRevenueTabProps> = ({ orders }) =>
             ) : (
               <span className="text-purple-600 font-medium">Tích lũy</span>
             )}
+          </div>
+        </div>
+
+        {/* Card 5: Total Unreturned Deposit */}
+        <div
+          onClick={() => {
+            setTimeFilter('all');
+            setPaymentFilter('unreturned_deposit');
+          }}
+          title="Bấm để xem danh sách các đơn đang giữ cọc chưa trả"
+          className="bg-gradient-to-br from-rose-50 via-white to-orange-50/40 p-5 rounded-3xl border-2 border-rose-200/80 shadow-sm relative overflow-hidden cursor-pointer hover:border-rose-400 hover:shadow-md transition-all"
+        >
+          <div className="flex items-center justify-between text-xs text-rose-700 font-bold mb-2">
+            <span>Tổng Tiền Cọc Chưa Trả</span>
+            <span className="p-1.5 bg-rose-100 text-rose-600 rounded-xl shrink-0"><Wallet className="w-4 h-4" /></span>
+          </div>
+          <h4 className="font-serif text-xl xl:text-2xl font-bold text-rose-700 font-mono">
+            {formatVND(stats.total.unreturnedDepositTotal)}
+          </h4>
+          <div className="mt-2.5 flex items-center justify-between text-[11px] pt-2 border-t border-rose-100">
+            <span className="text-rose-700 font-semibold">{stats.total.unreturnedDepositCount} đơn đang giữ cọc</span>
+            <span className="text-rose-600 underline font-medium">Xem đơn</span>
           </div>
         </div>
       </div>
@@ -963,15 +1038,22 @@ export const SellerRevenueTab: React.FC<SellerRevenueTabProps> = ({ orders }) =>
               </div>
             )}
 
-            {/* Deposit Holding */}
-            <div className="p-3 rounded-2xl bg-gray-50 border border-gray-100">
+            {/* Deposit Unreturned & Refunded */}
+            <div className="p-3.5 rounded-2xl bg-rose-50/70 border border-rose-200">
               <div className="flex justify-between items-center text-xs mb-1">
-                <span className="font-medium text-gray-700 flex items-center gap-1.5">
-                  <CreditCard className="w-3.5 h-3.5 text-gray-500" /> Tiền Cọc Đang Quản Lý
+                <span className="font-bold text-rose-900 flex items-center gap-1.5">
+                  <Wallet className="w-3.5 h-3.5 text-rose-600" /> Tiền Cọc Chưa Trả (Trong Kỳ)
                 </span>
-                <span className="font-bold text-gray-900 font-mono">{formatVND(stats.current.depositTotal)}</span>
+                <span className="font-bold text-rose-700 text-sm font-mono">{formatVND(stats.current.unreturnedDepositTotal)}</span>
               </div>
-              <p className="text-[10px] text-gray-400 mt-0.5">Tiền cọc giữ hộ khách, hoàn lại khi khách trả đồ</p>
+              <div className="flex items-center justify-between text-[11px] text-rose-700">
+                <span>{stats.current.unreturnedDepositCount} đơn đang giữ cọc</span>
+                {stats.current.refundedDepositTotal > 0 && (
+                  <span className="text-emerald-700 font-medium">
+                    Đã hoàn: {formatVND(stats.current.refundedDepositTotal)}
+                  </span>
+                )}
+              </div>
             </div>
           </div>
         </div>
@@ -1028,6 +1110,14 @@ export const SellerRevenueTab: React.FC<SellerRevenueTabProps> = ({ orders }) =>
               >
                 ⏳ Chưa thu ({stats.current.unpaidCount})
               </button>
+              <button
+                onClick={() => setPaymentFilter('unreturned_deposit')}
+                className={`px-3 py-1.5 rounded-xl transition-all ${
+                  paymentFilter === 'unreturned_deposit' ? 'bg-rose-600 text-white shadow-xs font-bold' : 'text-gray-600 hover:text-gray-900'
+                }`}
+              >
+                💰 Chưa trả cọc ({stats.current.unreturnedDepositCount})
+              </button>
             </div>
 
             {/* Export CSV Button */}
@@ -1054,6 +1144,7 @@ export const SellerRevenueTab: React.FC<SellerRevenueTabProps> = ({ orders }) =>
                   <th className="py-3 px-3">Sản Phẩm</th>
                   <th className="py-3 px-3">Ngày Tạo</th>
                   <th className="py-3 px-3 text-center">Thanh Toán</th>
+                  <th className="py-3 px-3 text-right">Tiền Cọc</th>
                   <th className="py-3 px-3 text-right">Doanh Thu Thuần</th>
                   <th className="py-3 px-3 text-center rounded-r-xl">Thao Tác</th>
                 </tr>
@@ -1062,6 +1153,8 @@ export const SellerRevenueTab: React.FC<SellerRevenueTabProps> = ({ orders }) =>
                 {displayedOrders.map(order => {
                   const isPaid = order.paymentStatus === 'paid';
                   const isUpdating = updatingOrderId === order.id;
+                  const isRefunding = refundingOrderId === order.id;
+                  const hasUnreturnedDeposit = isDepositUnreturned(order);
                   const netRevenue = Math.max(0, (order.totalAmount || 0) - (order.depositTotal || 0));
 
                   return (
@@ -1092,6 +1185,26 @@ export const SellerRevenueTab: React.FC<SellerRevenueTabProps> = ({ orders }) =>
                           </span>
                         )}
                       </td>
+                      <td className="py-3 px-3 text-right font-mono whitespace-nowrap">
+                        {(order.depositTotal || 0) > 0 ? (
+                          <div>
+                            <div className={`font-bold text-xs ${hasUnreturnedDeposit ? 'text-rose-600' : 'text-gray-500'}`}>
+                              {formatVND(order.depositTotal)}
+                            </div>
+                            {hasUnreturnedDeposit ? (
+                              <span className="inline-block mt-0.5 px-1.5 py-0.2 rounded-md text-[9px] font-bold bg-rose-100 text-rose-700">
+                                Chưa trả cọc
+                              </span>
+                            ) : (
+                              <span className="inline-block mt-0.5 px-1.5 py-0.2 rounded-md text-[9px] font-medium bg-emerald-50 text-emerald-700">
+                                ✓ Đã hoàn cọc
+                              </span>
+                            )}
+                          </div>
+                        ) : (
+                          <span className="text-gray-300">-</span>
+                        )}
+                      </td>
                       <td className="py-3 px-3 text-right font-mono">
                         <div className="font-bold text-brand-600 text-xs">
                           {formatVND(netRevenue)}
@@ -1103,20 +1216,33 @@ export const SellerRevenueTab: React.FC<SellerRevenueTabProps> = ({ orders }) =>
                         )}
                       </td>
                       <td className="py-3 px-3 text-center">
-                        {!isPaid && (
-                          <button
-                            onClick={() => handleQuickMarkPaid(order.id)}
-                            disabled={isUpdating}
-                            className="px-2.5 py-1 rounded-xl bg-amber-500 hover:bg-amber-600 text-white font-bold text-[11px] transition-all flex items-center gap-1 mx-auto shadow-2xs disabled:opacity-60"
-                            title="Bấm để xác nhận khách đã trả tiền"
-                          >
-                            <Check className="w-3 h-3" />
-                            <span>{isUpdating ? 'Đang lưu...' : 'Thu tiền'}</span>
-                          </button>
-                        )}
-                        {isPaid && (
-                          <span className="text-[11px] text-emerald-600 font-bold">✓ Hoàn tất</span>
-                        )}
+                        <div className="flex flex-wrap items-center justify-center gap-1.5">
+                          {!isPaid && (
+                            <button
+                              onClick={() => handleQuickMarkPaid(order.id)}
+                              disabled={isUpdating}
+                              className="px-2.5 py-1 rounded-xl bg-amber-500 hover:bg-amber-600 text-white font-bold text-[11px] transition-all flex items-center gap-1 shadow-2xs disabled:opacity-60"
+                              title="Bấm để xác nhận khách đã trả tiền"
+                            >
+                              <Check className="w-3 h-3" />
+                              <span>{isUpdating ? 'Đang lưu...' : 'Thu tiền'}</span>
+                            </button>
+                          )}
+                          {hasUnreturnedDeposit && (
+                            <button
+                              onClick={() => handleQuickRefundDeposit(order)}
+                              disabled={isRefunding}
+                              className="px-2.5 py-1 rounded-xl bg-rose-500 hover:bg-rose-600 text-white font-bold text-[11px] transition-all flex items-center gap-1 shadow-2xs disabled:opacity-60"
+                              title="Bấm để xác nhận đã hoàn trả tiền cọc cho khách"
+                            >
+                              <Undo2 className="w-3 h-3" />
+                              <span>{isRefunding ? 'Đang lưu...' : 'Trả cọc'}</span>
+                            </button>
+                          )}
+                          {isPaid && !hasUnreturnedDeposit && (
+                            <span className="text-[11px] text-emerald-600 font-bold">✓ Hoàn tất</span>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   );

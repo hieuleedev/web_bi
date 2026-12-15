@@ -72,6 +72,7 @@ export const OrderProvider: React.FC<{ children: ReactNode }> = ({ children }) =
             items: row.items || [],
             subtotal: row.subtotal || row.total_buy_price || row.total_rent_fee || 0,
             depositTotal: row.depositTotal || row.total_deposit || 0,
+            depositStatus: row.depositStatus || row.deposit_status || undefined,
             shippingFee: row.shippingFee ?? row.shipping_fee ?? 0,
             serviceFee: 0,
             totalAmount: row.totalAmount ?? ((row.total_rent_fee || 0) + (row.total_buy_price || 0) + (row.total_deposit || 0) + (row.shipping_fee || 0)),
